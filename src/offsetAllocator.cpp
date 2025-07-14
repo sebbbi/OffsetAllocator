@@ -1,9 +1,10 @@
 // (C) Sebastian Aaltonen 2023
+// (C) Simon Moos 2025
 // MIT License (see file: LICENSE)
 
-#include "offsetAllocator.hpp"
+#include "offsetAllocator/offsetAllocator.hpp"
 
-#ifdef DEBUG
+#ifndef NDEBUG
 #include <assert.h>
 #define ASSERT(x) assert(x)
 //#define DEBUG_VERBOSE
@@ -50,14 +51,14 @@ namespace OffsetAllocator
         static constexpr uint32 MANTISSA_BITS = 3;
         static constexpr uint32 MANTISSA_VALUE = 1 << MANTISSA_BITS;
         static constexpr uint32 MANTISSA_MASK = MANTISSA_VALUE - 1;
-    
+
         // Bin sizes follow floating point (exponent + mantissa) distribution (piecewise linear log approx)
         // This ensures that for each size class, the average overhead percentage stays the same
         uint32 uintToFloatRoundUp(uint32 size)
         {
             uint32 exp = 0;
             uint32 mantissa = 0;
-            
+
             if (size < MANTISSA_VALUE)
             {
                 // Denorm: 0..(MANTISSA_VALUE-1)
@@ -68,18 +69,18 @@ namespace OffsetAllocator
                 // Normalized: Hidden high bit always 1. Not stored. Just like float.
                 uint32 leadingZeros = lzcnt_nonzero(size);
                 uint32 highestSetBit = 31 - leadingZeros;
-                
+
                 uint32 mantissaStartBit = highestSetBit - MANTISSA_BITS;
                 exp = mantissaStartBit + 1;
                 mantissa = (size >> mantissaStartBit) & MANTISSA_MASK;
-                
+
                 uint32 lowBitsMask = (1 << mantissaStartBit) - 1;
-                
+
                 // Round up!
                 if ((size & lowBitsMask) != 0)
                     mantissa++;
             }
-            
+
             return (exp << MANTISSA_BITS) + mantissa; // + allows mantissa->exp overflow for round up
         }
 
@@ -87,7 +88,7 @@ namespace OffsetAllocator
         {
             uint32 exp = 0;
             uint32 mantissa = 0;
-            
+
             if (size < MANTISSA_VALUE)
             {
                 // Denorm: 0..(MANTISSA_VALUE-1)
@@ -98,15 +99,15 @@ namespace OffsetAllocator
                 // Normalized: Hidden high bit always 1. Not stored. Just like float.
                 uint32 leadingZeros = lzcnt_nonzero(size);
                 uint32 highestSetBit = 31 - leadingZeros;
-                
+
                 uint32 mantissaStartBit = highestSetBit - MANTISSA_BITS;
                 exp = mantissaStartBit + 1;
                 mantissa = (size >> mantissaStartBit) & MANTISSA_MASK;
             }
-            
+
             return (exp << MANTISSA_BITS) | mantissa;
         }
-    
+
         uint32 floatToUint(uint32 floatValue)
         {
             uint32 exponent = floatValue >> MANTISSA_BITS;
@@ -140,14 +141,11 @@ namespace OffsetAllocator
         m_nodes(nullptr),
         m_freeNodes(nullptr)
     {
-        if (sizeof(NodeIndex) == 2)
-        {
-            ASSERT(maxAllocs <= 65536);
-        }
+        ASSERT(maxAllocs <= std::numeric_limits<NodeIndex>::max());
         reset();
     }
 
-    Allocator::Allocator(Allocator &&other) :
+    Allocator::Allocator(Allocator &&other) noexcept :
         m_size(other.m_size),
         m_maxAllocs(other.m_maxAllocs),
         m_freeStorage(other.m_freeStorage),
@@ -156,8 +154,8 @@ namespace OffsetAllocator
         m_freeNodes(other.m_freeNodes),
         m_freeOffset(other.m_freeOffset)
     {
-        memcpy(m_usedBins, other.m_usedBins, sizeof(uint8) * NUM_TOP_BINS);
-        memcpy(m_binIndices, other.m_binIndices, sizeof(NodeIndex) * NUM_LEAF_BINS);
+        m_usedBins = std::move(other.m_usedBins);
+        m_binIndices = std::move(other.m_binIndices);
 
         other.m_nodes = nullptr;
         other.m_freeNodes = nullptr;
@@ -170,52 +168,52 @@ namespace OffsetAllocator
     {
         m_freeStorage = 0;
         m_usedBinsTop = 0;
-        m_freeOffset = m_maxAllocs - 1;
+        m_freeOffset = m_maxAllocs;
 
         for (uint32 i = 0 ; i < NUM_TOP_BINS; i++)
             m_usedBins[i] = 0;
-        
+
         for (uint32 i = 0 ; i < NUM_LEAF_BINS; i++)
-            m_binIndices[i] = Node::unused;
-        
+            m_binIndices[i] = Node::UNUSED;
+
         if (m_nodes) delete[] m_nodes;
         if (m_freeNodes) delete[] m_freeNodes;
 
-        m_nodes = new Node[m_maxAllocs];
-        m_freeNodes = new NodeIndex[m_maxAllocs];
-        
+        m_nodes = new Node[m_maxAllocs + 1];
+        m_freeNodes = new NodeIndex[m_maxAllocs + 1];
+
         // Freelist is a stack. Nodes in inverse order so that [0] pops first.
-        for (uint32 i = 0; i < m_maxAllocs; i++)
+        for (uint32 i = 0; i < m_maxAllocs + 1; i++)
         {
-            m_freeNodes[i] = m_maxAllocs - i - 1;
+            m_freeNodes[i] = m_maxAllocs - i;
         }
-        
+
         // Start state: Whole storage as one big node
         // Algorithm will split remainders and push them back as smaller nodes
         insertNodeIntoBin(m_size, 0);
     }
 
     Allocator::~Allocator()
-    {        
+    {
         delete[] m_nodes;
         delete[] m_freeNodes;
     }
-    
+
     Allocation Allocator::allocate(uint32 size)
     {
         // Out of allocations?
-        if (m_freeOffset == 0)
+        if (m_freeOffset == Allocation::NO_SPACE)
         {
-            return {.offset = Allocation::NO_SPACE, .metadata = Allocation::NO_SPACE};
+            return {};
         }
-        
+
         // Round up to bin index to ensure that alloc >= bin
         // Gives us min bin index that fits the size
         uint32 minBinIndex = SmallFloat::uintToFloatRoundUp(size);
-        
+
         uint32 minTopBinIndex = minBinIndex >> TOP_BINS_INDEX_SHIFT;
         uint32 minLeafBinIndex = minBinIndex & LEAF_BINS_INDEX_MASK;
-        
+
         uint32 topBinIndex = minTopBinIndex;
         uint32 leafBinIndex = Allocation::NO_SPACE;
 
@@ -224,12 +222,12 @@ namespace OffsetAllocator
         {
             leafBinIndex = findLowestSetBitAfter(m_usedBins[topBinIndex], minLeafBinIndex);
         }
-    
+
         // If we didn't find space in top bin, we search top bin from +1
         if (leafBinIndex == Allocation::NO_SPACE)
         {
             topBinIndex = findLowestSetBitAfter(m_usedBinsTop, minTopBinIndex + 1);
-            
+
             // Out of space?
             if (topBinIndex == Allocation::NO_SPACE)
             {
@@ -242,7 +240,7 @@ namespace OffsetAllocator
         }
                 
         uint32 binIndex = (topBinIndex << TOP_BINS_INDEX_SHIFT) | leafBinIndex;
-        
+
         // Pop the top node of the bin. Bin top = node.next.
         uint32 nodeIndex = m_binIndices[binIndex];
         Node& node = m_nodes[nodeIndex];
@@ -250,18 +248,18 @@ namespace OffsetAllocator
         node.dataSize = size;
         node.used = true;
         m_binIndices[binIndex] = node.binListNext;
-        if (node.binListNext != Node::unused) m_nodes[node.binListNext].binListPrev = Node::unused;
+        if (node.binListNext != Node::UNUSED) m_nodes[node.binListNext].binListPrev = Node::UNUSED;
         m_freeStorage -= nodeTotalSize;
 #ifdef DEBUG_VERBOSE
         printf("Free storage: %u (-%u) (allocate)\n", m_freeStorage, nodeTotalSize);
 #endif
 
         // Bin empty?
-        if (m_binIndices[binIndex] == Node::unused)
+        if (m_binIndices[binIndex] == Node::UNUSED)
         {
             // Remove a leaf bin mask bit
             m_usedBins[topBinIndex] &= ~(1 << leafBinIndex);
-            
+
             // All leaf bins empty?
             if (m_usedBins[topBinIndex] == 0)
             {
@@ -269,69 +267,69 @@ namespace OffsetAllocator
                 m_usedBinsTop &= ~(1 << topBinIndex);
             }
         }
-        
+
         // Push back reminder N elements to a lower bin
         uint32 reminderSize = nodeTotalSize - size;
         if (reminderSize > 0)
         {
             uint32 newNodeIndex = insertNodeIntoBin(reminderSize, node.dataOffset + size);
-            
+
             // Link nodes next to each other so that we can merge them later if both are free
             // And update the old next neighbor to point to the new node (in middle)
-            if (node.neighborNext != Node::unused) m_nodes[node.neighborNext].neighborPrev = newNodeIndex;
+            if (node.neighborNext != Node::UNUSED) m_nodes[node.neighborNext].neighborPrev = newNodeIndex;
             m_nodes[newNodeIndex].neighborPrev = nodeIndex;
             m_nodes[newNodeIndex].neighborNext = node.neighborNext;
             node.neighborNext = newNodeIndex;
         }
-        
+
         return {.offset = node.dataOffset, .metadata = nodeIndex};
     }
-    
+
     void Allocator::free(Allocation allocation)
     {
         ASSERT(allocation.metadata != Allocation::NO_SPACE);
         if (!m_nodes) return;
-        
+
         uint32 nodeIndex = allocation.metadata;
         Node& node = m_nodes[nodeIndex];
-        
+
         // Double delete check
         ASSERT(node.used == true);
-        
+
         // Merge with neighbors...
         uint32 offset = node.dataOffset;
         uint32 size = node.dataSize;
-        
-        if ((node.neighborPrev != Node::unused) && (m_nodes[node.neighborPrev].used == false))
+
+        if ((node.neighborPrev != Node::UNUSED) && (m_nodes[node.neighborPrev].used == false))
         {
             // Previous (contiguous) free node: Change offset to previous node offset. Sum sizes
             Node& prevNode = m_nodes[node.neighborPrev];
             offset = prevNode.dataOffset;
             size += prevNode.dataSize;
-            
+
             // Remove node from the bin linked list and put it in the freelist
             removeNodeFromBin(node.neighborPrev);
-            
+
             ASSERT(prevNode.neighborNext == nodeIndex);
             node.neighborPrev = prevNode.neighborPrev;
         }
-        
-        if ((node.neighborNext != Node::unused) && (m_nodes[node.neighborNext].used == false))
+
+        if ((node.neighborNext != Node::UNUSED) && (m_nodes[node.neighborNext].used == false))
         {
             // Next (contiguous) free node: Offset remains the same. Sum sizes.
             Node& nextNode = m_nodes[node.neighborNext];
             size += nextNode.dataSize;
-            
+
             // Remove node from the bin linked list and put it in the freelist
             removeNodeFromBin(node.neighborNext);
-            
+
             ASSERT(nextNode.neighborPrev == nodeIndex);
             node.neighborNext = nextNode.neighborNext;
         }
 
         uint32 neighborNext = node.neighborNext;
         uint32 neighborPrev = node.neighborPrev;
-        
+
         // Insert the removed node to freelist
 #ifdef DEBUG_VERBOSE
         printf("Putting node %u into freelist[%u] (free)\n", nodeIndex, m_freeOffset + 1);
@@ -342,12 +340,12 @@ namespace OffsetAllocator
         uint32 combinedNodeIndex = insertNodeIntoBin(size, offset);
 
         // Connect neighbors with the new combined node
-        if (neighborNext != Node::unused)
+        if (neighborNext != Node::UNUSED)
         {
             m_nodes[combinedNodeIndex].neighborNext = neighborNext;
             m_nodes[neighborNext].neighborPrev = combinedNodeIndex;
         }
-        if (neighborPrev != Node::unused)
+        if (neighborPrev != Node::UNUSED)
         {
             m_nodes[combinedNodeIndex].neighborPrev = neighborPrev;
             m_nodes[neighborPrev].neighborNext = combinedNodeIndex;
@@ -358,18 +356,18 @@ namespace OffsetAllocator
     {
         // Round down to bin index to ensure that bin >= alloc
         uint32 binIndex = SmallFloat::uintToFloatRoundDown(size);
-        
+
         uint32 topBinIndex = binIndex >> TOP_BINS_INDEX_SHIFT;
         uint32 leafBinIndex = binIndex & LEAF_BINS_INDEX_MASK;
-        
+
         // Bin was empty before?
-        if (m_binIndices[binIndex] == Node::unused)
+        if (m_binIndices[binIndex] == Node::UNUSED)
         {
             // Set bin mask bits
             m_usedBins[topBinIndex] |= 1 << leafBinIndex;
             m_usedBinsTop |= 1 << topBinIndex;
         }
-        
+
         // Take a freelist node and insert on top of the bin linked list (next = old top)
         uint32 topNodeIndex = m_binIndices[binIndex];
         uint32 nodeIndex = m_freeNodes[m_freeOffset--];
@@ -377,9 +375,9 @@ namespace OffsetAllocator
         printf("Getting node %u from freelist[%u]\n", nodeIndex, m_freeOffset + 1);
 #endif
         m_nodes[nodeIndex] = {.dataOffset = dataOffset, .dataSize = size, .binListNext = topNodeIndex};
-        if (topNodeIndex != Node::unused) m_nodes[topNodeIndex].binListPrev = nodeIndex;
+        if (topNodeIndex != Node::UNUSED) m_nodes[topNodeIndex].binListPrev = nodeIndex;
         m_binIndices[binIndex] = nodeIndex;
-        
+
         m_freeStorage += size;
 #ifdef DEBUG_VERBOSE
         printf("Free storage: %u (+%u) (insertNodeIntoBin)\n", m_freeStorage, size);
@@ -387,36 +385,36 @@ namespace OffsetAllocator
 
         return nodeIndex;
     }
-    
+
     void Allocator::removeNodeFromBin(uint32 nodeIndex)
     {
         Node &node = m_nodes[nodeIndex];
-        
-        if (node.binListPrev != Node::unused)
+
+        if (node.binListPrev != Node::UNUSED)
         {
             // Easy case: We have previous node. Just remove this node from the middle of the list.
             m_nodes[node.binListPrev].binListNext = node.binListNext;
-            if (node.binListNext != Node::unused) m_nodes[node.binListNext].binListPrev = node.binListPrev;
+            if (node.binListNext != Node::UNUSED) m_nodes[node.binListNext].binListPrev = node.binListPrev;
         }
         else
         {
             // Hard case: We are the first node in a bin. Find the bin.
-            
+
             // Round down to bin index to ensure that bin >= alloc
             uint32 binIndex = SmallFloat::uintToFloatRoundDown(node.dataSize);
-            
+
             uint32 topBinIndex = binIndex >> TOP_BINS_INDEX_SHIFT;
             uint32 leafBinIndex = binIndex & LEAF_BINS_INDEX_MASK;
-            
+
             m_binIndices[binIndex] = node.binListNext;
-            if (node.binListNext != Node::unused) m_nodes[node.binListNext].binListPrev = Node::unused;
+            if (node.binListNext != Node::UNUSED) m_nodes[node.binListNext].binListPrev = Node::UNUSED;
 
             // Bin empty?
-            if (m_binIndices[binIndex] == Node::unused)
+            if (m_binIndices[binIndex] == Node::UNUSED)
             {
                 // Remove a leaf bin mask bit
                 m_usedBins[topBinIndex] &= ~(1 << leafBinIndex);
-                
+
                 // All leaf bins empty?
                 if (m_usedBins[topBinIndex] == 0)
                 {
@@ -425,7 +423,7 @@ namespace OffsetAllocator
                 }
             }
         }
-        
+
         // Insert the node to freelist
 #ifdef DEBUG_VERBOSE
         printf("Putting node %u into freelist[%u] (removeNodeFromBin)\n", nodeIndex, m_freeOffset + 1);
@@ -442,7 +440,7 @@ namespace OffsetAllocator
     {
         if (allocation.metadata == Allocation::NO_SPACE) return 0;
         if (!m_nodes) return 0;
-        
+
         return m_nodes[allocation.metadata].dataSize;
     }
 
@@ -450,7 +448,7 @@ namespace OffsetAllocator
     {
         uint32 largestFreeRegion = 0;
         uint32 freeStorage = 0;
-        
+
         // Out of allocations? -> Zero free space
         if (m_freeOffset > 0)
         {
@@ -474,7 +472,7 @@ namespace OffsetAllocator
         {
             uint32 count = 0;
             uint32 nodeIndex = m_binIndices[i];
-            while (nodeIndex != Node::unused)
+            while (nodeIndex != Node::UNUSED)
             {
                 nodeIndex = m_nodes[nodeIndex].binListNext;
                 count++;

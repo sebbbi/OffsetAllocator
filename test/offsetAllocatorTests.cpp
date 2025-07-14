@@ -1,10 +1,8 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include "gfxTestFixture.hpp"
+#include <cstdint>
 
-#include "offsetAllocator.hpp"
-
-using namespace f;
+#include <offsetAllocator/offsetAllocator.hpp>
 
 namespace OffsetAllocator
 {
@@ -12,7 +10,7 @@ namespace OffsetAllocator
     {
         extern uint32 uintToFloatRoundUp(uint32 size);
         extern uint32 uintToFloatRoundDown(uint32 size);
-    extern uint32 floatToUint(uint32 floatValue);
+        extern uint32 floatToUint(uint32 floatValue);
     }
 }
 
@@ -25,23 +23,23 @@ namespace offsetAllocatorTests
             // Denorms, exp=1 and exp=2 + mantissa = 0 are all precise.
             // NOTE: Assuming 8 value (3 bit) mantissa.
             // If this test fails, please change this assumption!
-            uint32 preciseNumberCount = 17;
-            for (uint32 i = 0; i < preciseNumberCount; i++)
+            std::uint32_t preciseNumberCount = 17;
+            for (std::uint32_t i = 0; i < preciseNumberCount; i++)
             {
-                uint32 roundUp = OffsetAllocator::SmallFloat::uintToFloatRoundUp(i);
-                uint32 roundDown = OffsetAllocator::SmallFloat::uintToFloatRoundDown(i);
+                std::uint32_t roundUp = OffsetAllocator::SmallFloat::uintToFloatRoundUp(i);
+                std::uint32_t roundDown = OffsetAllocator::SmallFloat::uintToFloatRoundDown(i);
                 REQUIRE(i == roundUp);
                 REQUIRE(i == roundDown);
             }
-            
+
             // Test some random picked numbers
             struct NumberFloatUpDown
             {
-                uint32 number;
-                uint32 up;
-                uint32 down;
+                std::uint32_t number;
+                std::uint32_t up;
+                std::uint32_t down;
             };
-            
+
             NumberFloatUpDown testData[] = {
                 {.number = 17, .up = 17, .down = 16},
                 {.number = 118, .up = 39, .down = 38},
@@ -50,36 +48,36 @@ namespace offsetAllocatorTests
                 {.number = 529445, .up = 137, .down = 136},
                 {.number = 1048575, .up = 144, .down = 143},
             };
-            
-            for (uint32 i = 0; i < sizeof(testData) / sizeof(NumberFloatUpDown); i++)
+
+            for (std::uint32_t i = 0; i < sizeof(testData) / sizeof(NumberFloatUpDown); i++)
             {
                 NumberFloatUpDown v = testData[i];
-                uint32 roundUp = OffsetAllocator::SmallFloat::uintToFloatRoundUp(v.number);
-                uint32 roundDown = OffsetAllocator::SmallFloat::uintToFloatRoundDown(v.number);
+                std::uint32_t roundUp = OffsetAllocator::SmallFloat::uintToFloatRoundUp(v.number);
+                std::uint32_t roundDown = OffsetAllocator::SmallFloat::uintToFloatRoundDown(v.number);
                 REQUIRE(roundUp == v.up);
                 REQUIRE(roundDown == v.down);
             }
         }
-        
+
         SECTION("floatToUint")
         {
             // Denorms, exp=1 and exp=2 + mantissa = 0 are all precise.
             // NOTE: Assuming 8 value (3 bit) mantissa.
             // If this test fails, please change this assumption!
-            uint32 preciseNumberCount = 17;
-            for (uint32 i = 0; i < preciseNumberCount; i++)
+            std::uint32_t preciseNumberCount = 17;
+            for (std::uint32_t i = 0; i < preciseNumberCount; i++)
             {
-                uint32 v = OffsetAllocator::SmallFloat::floatToUint(i);
+                std::uint32_t v = OffsetAllocator::SmallFloat::floatToUint(i);
                 REQUIRE(i == v);
             }
-            
+
             // Test that float->uint->float conversion is precise for all numbers
             // NOTE: Test values < 240. 240->4G = overflows 32 bit integer
-            for (uint32 i = 0; i < 240; i++)
+            for (std::uint32_t i = 0; i < 240; i++)
             {
-                uint32 v = OffsetAllocator::SmallFloat::floatToUint(i);
-                uint32 roundUp = OffsetAllocator::SmallFloat::uintToFloatRoundUp(v);
-                uint32 roundDown = OffsetAllocator::SmallFloat::uintToFloatRoundDown(v);
+                std::uint32_t v = OffsetAllocator::SmallFloat::floatToUint(i);
+                std::uint32_t roundUp = OffsetAllocator::SmallFloat::uintToFloatRoundUp(v);
+                std::uint32_t roundDown = OffsetAllocator::SmallFloat::uintToFloatRoundDown(v);
                 REQUIRE(i == roundUp);
                 REQUIRE(i == roundDown);
                 //if ((i%8) == 0) printf("\n");
@@ -92,7 +90,7 @@ namespace offsetAllocatorTests
     {
         OffsetAllocator::Allocator allocator(1024 * 1024 * 256);
         OffsetAllocator::Allocation a = allocator.allocate(1337);
-        uint32 offset = a.offset;
+        std::uint32_t offset = a.offset;
         REQUIRE(offset == 0);
         allocator.free(a);
     }
@@ -106,7 +104,7 @@ namespace offsetAllocatorTests
             // Free merges neighbor empty nodes. Next allocation should also have offset = 0
             OffsetAllocator::Allocation a = allocator.allocate(0);
             REQUIRE(a.offset == 0);
-            
+
             OffsetAllocator::Allocation b = allocator.allocate(1);
             REQUIRE(b.offset == 0);
 
@@ -120,7 +118,7 @@ namespace offsetAllocatorTests
             allocator.free(b);
             allocator.free(c);
             allocator.free(d);
-            
+
             // End: Validate that allocator has no fragmentation left. Should be 100% clean.
             OffsetAllocator::Allocation validateAll = allocator.allocate(1024 * 1024 * 256);
             REQUIRE(validateAll.offset == 0);
@@ -133,11 +131,11 @@ namespace offsetAllocatorTests
             OffsetAllocator::Allocation a = allocator.allocate(1337);
             REQUIRE(a.offset == 0);
             allocator.free(a);
-            
+
             OffsetAllocator::Allocation b = allocator.allocate(1337);
             REQUIRE(b.offset == 0);
             allocator.free(b);
-            
+
             // End: Validate that allocator has no fragmentation left. Should be 100% clean.
             OffsetAllocator::Allocation validateAll = allocator.allocate(1024 * 1024 * 256);
             REQUIRE(validateAll.offset == 0);
@@ -154,13 +152,13 @@ namespace offsetAllocatorTests
             REQUIRE(b.offset == 1024);
 
             allocator.free(a);
-            
+
             OffsetAllocator::Allocation c = allocator.allocate(1024);
             REQUIRE(c.offset == 0);
 
             allocator.free(c);
             allocator.free(b);
-            
+
             // End: Validate that allocator has no fragmentation left. Should be 100% clean.
             OffsetAllocator::Allocation validateAll = allocator.allocate(1024 * 1024 * 256);
             REQUIRE(validateAll.offset == 0);
@@ -178,7 +176,7 @@ namespace offsetAllocatorTests
             REQUIRE(b.offset == 1024);
 
             allocator.free(a);
-            
+
             OffsetAllocator::Allocation c = allocator.allocate(2345);
             REQUIRE(c.offset == 1024 + 3456);
 
@@ -196,7 +194,7 @@ namespace offsetAllocatorTests
             allocator.free(d);
             allocator.free(b);
             allocator.free(e);
-            
+
             // End: Validate that allocator has no fragmentation left. Should be 100% clean.
             OffsetAllocator::Allocation validateAll = allocator.allocate(1024 * 1024 * 256);
             REQUIRE(validateAll.offset == 0);
@@ -208,7 +206,7 @@ namespace offsetAllocatorTests
             // Allocate 256x 1MB. Should fit. Then free four random slots and reallocate four slots.
             // Plus free four contiguous slots an allocate 4x larger slot. All must be zero fragmentation!
             OffsetAllocator::Allocation allocations[256];
-            for (uint i = 0; i < 256; i++)
+            for (std::uint32_t i = 0; i < 256; i++)
             {
                 allocations[i] = allocator.allocate(1024 * 1024);
                 REQUIRE(allocations[i].offset == i * 1024 * 1024);
@@ -241,12 +239,12 @@ namespace offsetAllocatorTests
             REQUIRE(allocations[95].offset != OffsetAllocator::Allocation::NO_SPACE);
             REQUIRE(allocations[151].offset != OffsetAllocator::Allocation::NO_SPACE);
 
-            for (uint i = 0; i < 256; i++)
+            for (std::uint32_t i = 0; i < 256; i++)
             {
                 if (i < 152 || i > 154)
                     allocator.free(allocations[i]);
             }
-            
+
             OffsetAllocator::StorageReport report2 = allocator.storageReport();
             REQUIRE(report2.totalFreeSpace == 1024 * 1024 * 256);
             REQUIRE(report2.largestFreeRegion == 1024 * 1024 * 256);
@@ -255,6 +253,23 @@ namespace offsetAllocatorTests
             OffsetAllocator::Allocation validateAll = allocator.allocate(1024 * 1024 * 256);
             REQUIRE(validateAll.offset == 0);
             allocator.free(validateAll);
+        }
+
+        SECTION("limited allocations")
+        {
+            OffsetAllocator::Allocator limitedAllocator(36864, 2);
+
+            OffsetAllocator::Allocation a = limitedAllocator.allocate(32);
+            REQUIRE(a.isValid());
+
+            OffsetAllocator::Allocation b = limitedAllocator.allocate(32);
+            REQUIRE(b.isValid());
+
+            OffsetAllocator::Allocation c = limitedAllocator.allocate(32);
+            REQUIRE(!c.isValid());
+
+            limitedAllocator.free(a);
+            limitedAllocator.free(b);
         }
     }
 }
