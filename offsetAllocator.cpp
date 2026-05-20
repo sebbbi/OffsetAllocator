@@ -211,7 +211,7 @@ namespace OffsetAllocator
         
         // Round up to bin index to ensure that alloc >= bin
         // Gives us min bin index that fits the size
-        uint32 minBinIndex = SmallFloat::uintToFloatRoundUp(size);
+        uint32 minBinIndex = SmallFloat::uintToFloatRoundDown(size);
         
         uint32 minTopBinIndex = minBinIndex >> TOP_BINS_INDEX_SHIFT;
         uint32 minLeafBinIndex = minBinIndex & LEAF_BINS_INDEX_MASK;
