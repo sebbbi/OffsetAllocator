@@ -1,10 +1,9 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include "gfxTestFixture.hpp"
 
 #include "offsetAllocator.hpp"
 
-using namespace f;
+using namespace OffsetAllocator;
 
 namespace OffsetAllocator
 {
@@ -208,7 +207,7 @@ namespace offsetAllocatorTests
             // Allocate 256x 1MB. Should fit. Then free four random slots and reallocate four slots.
             // Plus free four contiguous slots an allocate 4x larger slot. All must be zero fragmentation!
             OffsetAllocator::Allocation allocations[256];
-            for (uint i = 0; i < 256; i++)
+            for (uint32 i = 0; i < 256; i++)
             {
                 allocations[i] = allocator.allocate(1024 * 1024);
                 REQUIRE(allocations[i].offset == i * 1024 * 1024);
@@ -241,7 +240,7 @@ namespace offsetAllocatorTests
             REQUIRE(allocations[95].offset != OffsetAllocator::Allocation::NO_SPACE);
             REQUIRE(allocations[151].offset != OffsetAllocator::Allocation::NO_SPACE);
 
-            for (uint i = 0; i < 256; i++)
+            for (uint32 i = 0; i < 256; i++)
             {
                 if (i < 152 || i > 154)
                     allocator.free(allocations[i]);
