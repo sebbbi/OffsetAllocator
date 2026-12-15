@@ -15,7 +15,7 @@
 #include <stdio.h>
 #endif
 
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #endif
 
@@ -25,7 +25,7 @@ namespace OffsetAllocator
 {
     inline uint32 lzcnt_nonzero(uint32 v)
     {
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(__clang__)
         unsigned long retVal;
         _BitScanReverse(&retVal, v);
         return 31 - retVal;
@@ -36,7 +36,7 @@ namespace OffsetAllocator
 
     inline uint32 tzcnt_nonzero(uint32 v)
     {
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && !defined(__clang__)
         unsigned long retVal;
         _BitScanForward(&retVal, v);
         return retVal;
